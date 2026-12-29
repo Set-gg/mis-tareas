@@ -30,7 +30,6 @@ form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
 form input{flex:1 1 240px;min-width:0}
 form input,form select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px 12px}
 form button{flex:0 0 auto;background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:11px 20px;font-weight:600}
-.bar{display:flex;flex-wrap:wrap;gap:4px 16px;margin-bottom:8px}
 .link{background:none;border:0;padding:8px 0;color:var(--accent);font-size:.92rem}
 .link:hover{text-decoration:underline}
 .link:disabled{color:var(--soft);opacity:.6;cursor:default;text-decoration:none}
@@ -88,7 +87,6 @@ footer .link{margin-right:16px}
     <button>Agregar</button>
   </form>
 
-  <div class="bar"><button class="link" id="sort">Ordenar por prioridad</button></div>
   <p id="state" role="status"></p>
   <ol id="todo"></ol>
   <p class="empty" id="empty" hidden>No hay tareas pendientes.</p>
@@ -165,22 +163,25 @@ async function load(){
   if(ready&&(saving||pending()||busy()))return;
   tasks=data.map(r=>({id:r.id,text:r.texto,prio:r.prioridad,done:r.hecha}));
   saved=new Map(data.map(r=>[r.id,JSON.stringify(r)]));
-  ready=true;try{localStorage.setItem(USER,who)}catch{}
+  arrange();ready=true;try{localStorage.setItem(USER,who)}catch{}
   $('auth').hidden=true;$('app').hidden=false;$('app').inert=false;state('');render();
   await moveOld();
+  if(pending())save();
 }
 // Pasa a la base, una sola vez, lo que se haya cargado con la versión que guardaba en el navegador.
 async function moveOld(){
   let old=[];try{old=clean(JSON.parse(localStorage.getItem(OLD)))}catch{}
   if(!old.length)return;
-  tasks=[...tasks,...old];render();await save();
+  tasks=[...tasks,...old];arrange();render();await save();
   if(!failed){localStorage.removeItem(OLD);toast('Se pasaron a tu usuario las tareas de este navegador')}
 }
 const busy=()=>dragging||document.activeElement?.closest?.('#todo .text,#todo select');
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!saving&&!pending()&&!busy())load()});
 addEventListener('online',()=>{if(ready&&pending())save()});
 addEventListener('beforeunload',e=>{if(ready&&pending())e.preventDefault()});
-function commit(){save();render()}
+// Pendientes primero: alta, media, baja. Dentro de cada prioridad se respeta el orden manual.
+function arrange(){tasks.sort((a,b)=>a.done-b.done||(a.done?0:RANK[a.prio]-RANK[b.prio]))}
+function commit(){arrange();save();render()}
 function toast(msg,undo){
   const t=$('toast'),b=t.querySelector('button');
   t.querySelector('span').textContent=msg;b.hidden=!undo;
@@ -194,7 +195,7 @@ function withUndo(msg,fn){
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 
 function row(t,i){
-  const li=el('li');li.dataset.id=t.id;
+  const li=el('li');li.dataset.id=t.id;li.dataset.prio=t.prio;
   const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Hecha: '+t.text});
   check.onchange=()=>{t.done=check.checked;tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
   const text=el('div',{className:'text',textContent:t.text});
@@ -202,13 +203,13 @@ function row(t,i){
   del.onclick=()=>withUndo('Tarea borrada',()=>tasks=tasks.filter(x=>x!==t));
   if(t.done){li.append(check,text,del);return li}
 
-  const grip=el('button',{className:'grip',textContent:'⠿',title:'Arrastrá, o usá las flechas ↑ ↓',ariaLabel:'Mover: '+t.text+'. Flechas arriba y abajo'});
+  const grip=el('button',{className:'grip',textContent:'⠿',title:'Arrastrá para ordenar entre las de igual prioridad',ariaLabel:'Mover: '+t.text+'. Flechas arriba y abajo'});
   grip.onpointerdown=e=>startDrag(e,li,grip);
   grip.onkeydown=e=>{
     const d={ArrowUp:-1,ArrowDown:1}[e.key];if(!d)return;
     e.preventDefault();
     const open=tasks.filter(x=>!x.done),j=open.indexOf(t)+d;
-    if(j<0||j>=open.length)return;
+    if(open[j]?.prio!==t.prio)return;
     open.splice(j-d,1);open.splice(j,0,t);
     tasks=[...open,...tasks.filter(x=>x.done)];commit();
     document.querySelector(`[data-id="${t.id}"] .grip`).focus();
@@ -226,7 +227,7 @@ function row(t,i){
   };
   const sel=el('select',{className:t.prio,ariaLabel:'Prioridad de '+t.text});
   for(const p in RANK)sel.append(el('option',{value:p,textContent:p[0].toUpperCase()+p.slice(1),selected:p===t.prio}));
-  sel.onchange=()=>{t.prio=sel.value;commit()};
+  sel.onchange=()=>{t.prio=sel.value;tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
   li.append(grip,el('span',{className:'num',textContent:i+1}),check,text,el('div',{className:'end'},sel,del));
   return li;
 }
@@ -245,9 +246,10 @@ function startDrag(e,li,grip){
       after?list.insertBefore(sib,li):li.after(sib);
       y+=li.offsetTop-top;
     };
-    let s;
-    while((s=li.nextElementSibling)&&now-y>s.offsetHeight/2)swap(s,true);
-    while((s=li.previousElementSibling)&&now-y<-s.offsetHeight/2)swap(s,false);
+    // Solo se mueve entre tareas de la misma prioridad.
+    let s;const same=x=>x&&x.dataset.prio===li.dataset.prio;
+    while(same(s=li.nextElementSibling)&&now-y>s.offsetHeight/2)swap(s,true);
+    while(same(s=li.previousElementSibling)&&now-y<-s.offsetHeight/2)swap(s,false);
     li.style.transform=`translateY(${now-y}px)`;
     [...list.children].forEach((x,i)=>x.querySelector('.num').textContent=i+1);
   };
@@ -266,7 +268,6 @@ function render(){
   $('todo').replaceChildren(...open.map(row));
   $('done').replaceChildren(...done.reverse().map(row));
   $('empty').hidden=open.length>0;$('doneBox').hidden=!done.length;
-  $('sort').disabled=open.length<2;
   $('count').textContent=tasks.length?`${done.length} de ${tasks.length} hechas`:'';
 }
 
@@ -275,7 +276,6 @@ $('form').onsubmit=e=>{
   tasks.push({id:newId(),text,prio:$('prio').value,done:false});
   $('new').value='';$('new').focus();commit();
 };
-$('sort').onclick=()=>withUndo('Ordenadas por prioridad',()=>tasks.sort((a,b)=>RANK[a.prio]-RANK[b.prio]));
 $('clear').onclick=()=>withUndo('Hechas borradas',()=>tasks=tasks.filter(t=>!t.done));
 $('export').onclick=()=>{
   const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(tasks,null,2)],{type:'application/json'})),download:'mis-tareas.json'});
