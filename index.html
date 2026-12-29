@@ -52,6 +52,15 @@ li input[type=checkbox]{width:22px;height:22px;margin:0 3px;accent-color:var(--a
 .done .text{text-decoration:line-through;color:var(--soft);cursor:default}
 h2{font-size:1rem;margin:28px 0 10px;display:flex;justify-content:space-between;align-items:center}
 .empty{color:var(--soft);padding:28px 0;text-align:center}
+#auth{max-width:380px;margin-top:8vh}
+#auth form{flex-direction:column;margin:16px 0 8px}
+#auth form input{flex:none;width:100%}
+#auth label{font-size:.92rem;color:var(--soft);display:grid;gap:4px}
+#auth label input{color:var(--ink);font-size:1rem}
+#auth .link{margin-right:16px}
+#authMsg{min-height:1.4em;margin:8px 0}
+#state{margin:0 0 12px;font-size:.88rem;color:var(--soft)}
+#state.bad{color:var(--alta)}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 16px;display:flex;gap:14px;max-width:92vw}
 #toast button{background:none;border:0;padding:0;font-weight:700;text-decoration:underline}
 [hidden]{display:none!important}
@@ -61,7 +70,17 @@ footer .link{margin-right:16px}
 </style>
 </head>
 <body>
-<main>
+<main id="auth" hidden>
+  <h1>Mis tareas</h1>
+  <form id="login">
+    <label id="mailBox">Correo<input id="mail" type="email" autocomplete="email" required></label>
+    <label id="passBox"><span id="passLabel">Contraseña</span><input id="pass" type="password" autocomplete="current-password" minlength="8" required></label>
+    <button id="go">Entrar</button>
+  </form>
+  <button class="link" id="mode">Crear cuenta</button><button class="link" id="forgot">Olvidé mi contraseña</button>
+  <p id="authMsg" role="status"></p>
+</main>
+<main id="app" hidden>
   <header><h1>Mis tareas</h1><span id="count" aria-live="polite"></span></header>
 
   <form id="form">
@@ -73,6 +92,7 @@ footer .link{margin-right:16px}
   </form>
 
   <div class="bar"><button class="link" id="sort">Ordenar por prioridad</button></div>
+  <p id="state" role="status"></p>
   <ol id="todo"></ol>
   <p class="empty" id="empty" hidden>No hay tareas pendientes.</p>
 
@@ -82,25 +102,80 @@ footer .link{margin-right:16px}
   </section>
 
   <footer>
-    <p>Las tareas se guardan solo en este navegador. Para pasarlas a otro, exportalas e importalas allá.</p>
-    <button class="link" id="export">Exportar</button><button class="link" id="import">Importar</button>
+    <p>Sesión: <span id="who"></span></p>
+    <button class="link" id="export">Exportar</button><button class="link" id="import">Importar</button><button class="link" id="logout">Salir</button>
     <input type="file" id="file" accept="application/json,.json" hidden>
   </footer>
 </main>
 <div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>
 
+<script src="supabase-2.121.0.js"></script>
 <script>
-const KEY='mis-tareas-v1', RANK={alta:0,media:1,baja:2}, $=id=>document.getElementById(id);
+// Clave publicable: puede ser pública. Cada usuario solo accede a sus filas (RLS en la tabla "tareas").
+const db=supabase.createClient('https://qssopxpwpxfgtrlwilhg.supabase.co','sb_publishable_IUCXZUwcHRPpQKYoxrMQ0Q_X6mCqYfn');
+const OLD='mis-tareas-v1', RANK={alta:0,media:1,baja:2}, $=id=>document.getElementById(id);
 const clean=a=>Array.isArray(a)?a.filter(t=>t&&typeof t.text==='string'&&t.text.trim()).map(t=>({
   id:newId(),text:t.text.slice(0,500),prio:Object.hasOwn(RANK,t.prio)?t.prio:'media',done:!!t.done})):[];
-function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2)}
-function load(){try{return clean(JSON.parse(localStorage.getItem(KEY)))}catch{return[]}}
-let tasks=load(), timer, dragging=false;
+function newId(){return crypto.randomUUID()}
+let tasks=[], timer, dragging=false, user=null, ready=false;
+let saved=new Map(), saving=null, failed=false; // saved: lo último confirmado por la base
 
-function save(){
-  try{localStorage.setItem(KEY,JSON.stringify(tasks))}
-  catch{toast('No se pudo guardar en este navegador')}
+function state(msg,bad){
+  $('state').textContent=msg;$('state').className=bad?'bad':'';
+  if(bad){const b=el('button',{className:'link',textContent:'Reintentar'});b.style.marginLeft='10px';
+    b.onclick=()=>ready?save():load();$('state').append(b)}
 }
+const rows=()=>tasks.map((t,i)=>({id:t.id,texto:t.text,prioridad:t.prio,hecha:t.done,posicion:i}));
+function changes(){
+  const all=rows(),ids=new Set(all.map(r=>r.id));
+  return{up:all.filter(r=>saved.get(r.id)!==JSON.stringify(r)),del:[...saved.keys()].filter(id=>!ids.has(id))};
+}
+const pending=()=>{const c=changes();return c.up.length+c.del.length>0};
+// Manda a la base solo lo que cambió, de a un envío por vez.
+function save(){
+  if(!ready)return Promise.resolve();
+  return saving??=(async()=>{
+    state('Guardando…');
+    try{
+      for(let c;(c=changes()).up.length||c.del.length;){
+        if(c.up.length){
+          const{error}=await db.from('tareas').upsert(c.up);if(error)throw error;
+          c.up.forEach(r=>saved.set(r.id,JSON.stringify(r)));
+        }
+        if(c.del.length){
+          const{error}=await db.from('tareas').delete().in('id',c.del);if(error)throw error;
+          c.del.forEach(id=>saved.delete(id));
+        }
+      }
+      failed=false;state('Guardado');
+    }catch(e){console.error(e);failed=true;state('No se pudo guardar. No cierres la página.',true)}
+    finally{saving=null}
+  })();
+}
+async function load(){
+  const uid=user?.id;if(!uid)return;
+  if(!ready)state('Cargando…');
+  const{data,error}=await db.from('tareas').select('id,texto,prioridad,hecha,posicion').order('posicion').order('creada');
+  if(user?.id!==uid)return;
+  if(error){console.error(error);return state('No se pudieron cargar las tareas.',true)}
+  // Si hubo cambios acá mientras cargaba, mandan esos.
+  if(ready&&(saving||pending()||busy()))return;
+  tasks=data.map(r=>({id:r.id,text:r.texto,prio:r.prioridad,done:r.hecha}));
+  saved=new Map(data.map(r=>[r.id,JSON.stringify(r)]));
+  ready=true;$('app').inert=false;state('');render();
+  await moveOld();
+}
+// Pasa a la base, una sola vez, lo que se haya cargado con la versión que guardaba en el navegador.
+async function moveOld(){
+  let old=[];try{old=clean(JSON.parse(localStorage.getItem(OLD)))}catch{}
+  if(!old.length)return;
+  tasks=[...tasks,...old];render();await save();
+  if(!failed){localStorage.removeItem(OLD);toast('Se pasaron a tu cuenta las tareas de este navegador')}
+}
+const busy=()=>dragging||document.activeElement?.closest?.('#todo .text,#todo select');
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!saving&&!pending()&&!busy())load()});
+addEventListener('online',()=>{if(ready&&pending())save()});
+addEventListener('beforeunload',e=>{if(ready&&pending())e.preventDefault()});
 function commit(){save();render()}
 function toast(msg,undo){
   const t=$('toast'),b=t.querySelector('button');
@@ -209,9 +284,61 @@ $('file').onchange=async e=>{
   if(!list.length)return toast('Ese archivo no tiene tareas');
   withUndo(`${list.length} tareas importadas`,()=>tasks=[...tasks,...list]);
 };
-// Mantiene sincronizadas varias pestañas del mismo navegador.
-addEventListener('storage',e=>{if(e.key===KEY&&!dragging){tasks=load();render()}});
-render();
+
+let mode='in'; // in: entrar, up: crear cuenta, new: cambiar contraseña
+const here=location.origin+location.pathname;
+function setMode(m){
+  mode=m;$('authMsg').textContent='';
+  $('go').textContent={in:'Entrar',up:'Crear cuenta',new:'Guardar contraseña'}[m];
+  $('mode').textContent=m==='in'?'Crear cuenta':'Ya tengo cuenta';
+  $('passLabel').textContent=m==='in'?'Contraseña':'Contraseña nueva (mínimo 8 caracteres)';
+  $('pass').autocomplete=m==='in'?'current-password':'new-password';
+  $('mailBox').hidden=$('mail').disabled=$('mode').hidden=m==='new';$('forgot').hidden=m!=='in';
+}
+const AUTH_ERR={invalid_credentials:'Correo o contraseña incorrectos.',email_not_confirmed:'Falta confirmar el correo. Buscá el mensaje en tu bandeja.',
+  user_already_exists:'Ese correo ya tiene cuenta. Entrá con tu contraseña.',weak_password:'Esa contraseña es muy débil. Probá una más larga.',
+  signup_disabled:'El registro está cerrado.',over_email_send_rate_limit:'Se enviaron demasiados correos. Probá más tarde.',
+  same_password:'Esa ya es tu contraseña. Elegí otra.'};
+const authErr=e=>{console.error(e);$('authMsg').textContent=AUTH_ERR[e.code]||'No se pudo completar. Revisá la conexión y probá de nuevo.'};
+function show(u){
+  if(mode==='new'&&u){$('app').hidden=true;$('auth').hidden=false;user=null;return}
+  if(u&&user?.id===u.id)return;
+  user=u;ready=false;failed=false;tasks=[];saved=new Map();$('toast').hidden=true;render();
+  $('auth').hidden=!!u;$('app').hidden=!u;$('app').inert=!!u;
+  if(u){$('who').textContent=u.email;$('pass').value='';$('empty').hidden=true;load()}
+}
+$('mode').onclick=()=>setMode(mode==='in'?'up':'in');
+$('login').onsubmit=async e=>{
+  e.preventDefault();$('go').disabled=true;$('authMsg').textContent='';
+  const email=$('mail').value.trim(),password=$('pass').value;
+  try{
+    if(mode==='new'){
+      const{data,error}=await db.auth.updateUser({password});if(error)throw error;
+      setMode('in');show(data.user);
+    }else if(mode==='up'){
+      const{data,error}=await db.auth.signUp({email,password,options:{emailRedirectTo:here}});if(error)throw error;
+      if(!data.session){setMode('in');$('authMsg').textContent='Te mandamos un correo para confirmar la cuenta. Confirmala y después entrá acá.'}
+    }else{
+      const{error}=await db.auth.signInWithPassword({email,password});if(error)throw error;
+    }
+  }catch(err){authErr(err)}finally{$('go').disabled=false}
+};
+$('forgot').onclick=async()=>{
+  if(!$('mail').reportValidity())return;
+  const{error}=await db.auth.resetPasswordForEmail($('mail').value.trim(),{redirectTo:here});
+  if(error)authErr(error);else $('authMsg').textContent='Si ese correo tiene cuenta, te llega un enlace para cambiar la contraseña.';
+};
+$('logout').onclick=async()=>{
+  await save();
+  if(ready&&pending()&&!confirm('Hay cambios sin guardar. ¿Salir igual?'))return;
+  await db.auth.signOut({scope:'local'});
+};
+setMode('in');
+// Sin await acá: supabase-js se bloquea si se lo llama dentro de este aviso.
+db.auth.onAuthStateChange((ev,session)=>setTimeout(()=>{
+  if(ev==='PASSWORD_RECOVERY')setMode('new');
+  show(session?.user??null);
+}));
 </script>
 </body>
 </html>
