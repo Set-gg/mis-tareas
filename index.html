@@ -57,7 +57,6 @@ h2{font-size:1rem;margin:28px 0 10px;display:flex;justify-content:space-between;
 #auth form input{flex:none;width:100%}
 #auth label{font-size:.92rem;color:var(--soft);display:grid;gap:4px}
 #auth label input{color:var(--ink);font-size:1rem}
-#auth .link{margin-right:16px}
 #authMsg{min-height:1.4em;margin:8px 0}
 #state{margin:0 0 12px;font-size:.88rem;color:var(--soft)}
 #state.bad{color:var(--alta)}
@@ -73,11 +72,9 @@ footer .link{margin-right:16px}
 <main id="auth" hidden>
   <h1>Mis tareas</h1>
   <form id="login">
-    <label id="mailBox">Correo<input id="mail" type="email" autocomplete="email" required></label>
-    <label id="passBox"><span id="passLabel">Contraseña</span><input id="pass" type="password" autocomplete="current-password" minlength="8" required></label>
+    <label>Usuario<input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
     <button id="go">Entrar</button>
   </form>
-  <button class="link" id="mode">Crear cuenta</button><button class="link" id="forgot">Olvidé mi contraseña</button>
   <p id="authMsg" role="status"></p>
 </main>
 <main id="app" hidden>
@@ -102,17 +99,23 @@ footer .link{margin-right:16px}
   </section>
 
   <footer>
-    <p>Sesión: <span id="who"></span></p>
-    <button class="link" id="export">Exportar</button><button class="link" id="import">Importar</button><button class="link" id="logout">Salir</button>
+    <p>Usuario: <span id="who"></span></p>
+    <button class="link" id="export">Exportar</button><button class="link" id="import">Importar</button><button class="link" id="logout">Cambiar de usuario</button>
     <input type="file" id="file" accept="application/json,.json" hidden>
   </footer>
 </main>
 <div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>
 
-<script src="supabase-2.121.0.js"></script>
 <script>
-// Clave publicable: puede ser pública. Cada usuario solo accede a sus filas (RLS en la tabla "tareas").
-const db=supabase.createClient('https://qssopxpwpxfgtrlwilhg.supabase.co','sb_publishable_IUCXZUwcHRPpQKYoxrMQ0Q_X6mCqYfn');
+// Clave publicable: puede ser pública. Las tablas están cerradas; solo se puede llamar a estas dos funciones.
+const API='https://qssopxpwpxfgtrlwilhg.supabase.co/rest/v1/rpc/', APIKEY='sb_publishable_IUCXZUwcHRPpQKYoxrMQ0Q_X6mCqYfn';
+async function rpc(fn,args){
+  const res=await fetch(API+fn,{method:'POST',headers:{apikey:APIKEY,'content-type':'application/json'},body:JSON.stringify(args)});
+  const body=await res.text();
+  if(!res.ok){let m=body;try{m=JSON.parse(body).message}catch{}throw new Error(m)}
+  return body?JSON.parse(body):null;
+}
+const USER='mis-tareas-usuario'; // en el navegador solo queda el nombre de usuario
 const OLD='mis-tareas-v1', RANK={alta:0,media:1,baja:2}, $=id=>document.getElementById(id);
 const clean=a=>Array.isArray(a)?a.filter(t=>t&&typeof t.text==='string'&&t.text.trim()).map(t=>({
   id:newId(),text:t.text.slice(0,500),prio:Object.hasOwn(RANK,t.prio)?t.prio:'media',done:!!t.done})):[];
@@ -138,14 +141,9 @@ function save(){
     state('Guardando…');
     try{
       for(let c;(c=changes()).up.length||c.del.length;){
-        if(c.up.length){
-          const{error}=await db.from('tareas').upsert(c.up);if(error)throw error;
-          c.up.forEach(r=>saved.set(r.id,JSON.stringify(r)));
-        }
-        if(c.del.length){
-          const{error}=await db.from('tareas').delete().in('id',c.del);if(error)throw error;
-          c.del.forEach(id=>saved.delete(id));
-        }
+        await rpc('tareas_guardar',{p_usuario:user,p_filas:c.up,p_borrar:c.del});
+        c.up.forEach(r=>saved.set(r.id,JSON.stringify(r)));
+        c.del.forEach(id=>saved.delete(id));
       }
       failed=false;state('Guardado');
     }catch(e){console.error(e);failed=true;state('No se pudo guardar. No cierres la página.',true)}
@@ -153,16 +151,22 @@ function save(){
   })();
 }
 async function load(){
-  const uid=user?.id;if(!uid)return;
+  const who=user;if(!who)return;
   if(!ready)state('Cargando…');
-  const{data,error}=await db.from('tareas').select('id,texto,prioridad,hecha,posicion').order('posicion').order('creada');
-  if(user?.id!==uid)return;
-  if(error){console.error(error);return state('No se pudieron cargar las tareas.',true)}
+  let data;
+  try{data=await rpc('tareas_listar',{p_usuario:who})}
+  catch(e){
+    console.error(e);if(user!==who)return;
+    if(e.message==='usuario_inexistente'){enter(null);$('authMsg').textContent='Ese usuario no existe.';return}
+    return state('No se pudieron cargar las tareas.',true);
+  }
+  if(user!==who)return;
   // Si hubo cambios acá mientras cargaba, mandan esos.
   if(ready&&(saving||pending()||busy()))return;
   tasks=data.map(r=>({id:r.id,text:r.texto,prio:r.prioridad,done:r.hecha}));
   saved=new Map(data.map(r=>[r.id,JSON.stringify(r)]));
-  ready=true;$('app').inert=false;state('');render();
+  ready=true;try{localStorage.setItem(USER,who)}catch{}
+  $('auth').hidden=true;$('app').hidden=false;$('app').inert=false;state('');render();
   await moveOld();
 }
 // Pasa a la base, una sola vez, lo que se haya cargado con la versión que guardaba en el navegador.
@@ -170,7 +174,7 @@ async function moveOld(){
   let old=[];try{old=clean(JSON.parse(localStorage.getItem(OLD)))}catch{}
   if(!old.length)return;
   tasks=[...tasks,...old];render();await save();
-  if(!failed){localStorage.removeItem(OLD);toast('Se pasaron a tu cuenta las tareas de este navegador')}
+  if(!failed){localStorage.removeItem(OLD);toast('Se pasaron a tu usuario las tareas de este navegador')}
 }
 const busy=()=>dragging||document.activeElement?.closest?.('#todo .text,#todo select');
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!saving&&!pending()&&!busy())load()});
@@ -285,60 +289,20 @@ $('file').onchange=async e=>{
   withUndo(`${list.length} tareas importadas`,()=>tasks=[...tasks,...list]);
 };
 
-let mode='in'; // in: entrar, up: crear cuenta, new: cambiar contraseña
-const here=location.origin+location.pathname;
-function setMode(m){
-  mode=m;$('authMsg').textContent='';
-  $('go').textContent={in:'Entrar',up:'Crear cuenta',new:'Guardar contraseña'}[m];
-  $('mode').textContent=m==='in'?'Crear cuenta':'Ya tengo cuenta';
-  $('passLabel').textContent=m==='in'?'Contraseña':'Contraseña nueva (mínimo 8 caracteres)';
-  $('pass').autocomplete=m==='in'?'current-password':'new-password';
-  $('mailBox').hidden=$('mail').disabled=$('mode').hidden=m==='new';$('forgot').hidden=m!=='in';
+function enter(name){
+  user=name;ready=false;failed=false;tasks=[];saved=new Map();$('toast').hidden=true;$('authMsg').textContent='';render();
+  $('auth').hidden=!!name;$('app').hidden=!name;$('app').inert=!!name;
+  if(!name){try{localStorage.removeItem(USER)}catch{}return}
+  $('who').textContent=name;$('empty').hidden=true;load();
 }
-const AUTH_ERR={invalid_credentials:'Correo o contraseña incorrectos.',email_not_confirmed:'Falta confirmar el correo. Buscá el mensaje en tu bandeja.',
-  user_already_exists:'Ese correo ya tiene cuenta. Entrá con tu contraseña.',weak_password:'Esa contraseña es muy débil. Probá una más larga.',
-  signup_disabled:'El registro está cerrado.',over_email_send_rate_limit:'Se enviaron demasiados correos. Probá más tarde.',
-  same_password:'Esa ya es tu contraseña. Elegí otra.'};
-const authErr=e=>{console.error(e);$('authMsg').textContent=AUTH_ERR[e.code]||'No se pudo completar. Revisá la conexión y probá de nuevo.'};
-function show(u){
-  if(mode==='new'&&u){$('app').hidden=true;$('auth').hidden=false;user=null;return}
-  if(u&&user?.id===u.id)return;
-  user=u;ready=false;failed=false;tasks=[];saved=new Map();$('toast').hidden=true;render();
-  $('auth').hidden=!!u;$('app').hidden=!u;$('app').inert=!!u;
-  if(u){$('who').textContent=u.email;$('pass').value='';$('empty').hidden=true;load()}
-}
-$('mode').onclick=()=>setMode(mode==='in'?'up':'in');
-$('login').onsubmit=async e=>{
-  e.preventDefault();$('go').disabled=true;$('authMsg').textContent='';
-  const email=$('mail').value.trim(),password=$('pass').value;
-  try{
-    if(mode==='new'){
-      const{data,error}=await db.auth.updateUser({password});if(error)throw error;
-      setMode('in');show(data.user);
-    }else if(mode==='up'){
-      const{data,error}=await db.auth.signUp({email,password,options:{emailRedirectTo:here}});if(error)throw error;
-      if(!data.session){setMode('in');$('authMsg').textContent='Te mandamos un correo para confirmar la cuenta. Confirmala y después entrá acá.'}
-    }else{
-      const{error}=await db.auth.signInWithPassword({email,password});if(error)throw error;
-    }
-  }catch(err){authErr(err)}finally{$('go').disabled=false}
-};
-$('forgot').onclick=async()=>{
-  if(!$('mail').reportValidity())return;
-  const{error}=await db.auth.resetPasswordForEmail($('mail').value.trim(),{redirectTo:here});
-  if(error)authErr(error);else $('authMsg').textContent='Si ese correo tiene cuenta, te llega un enlace para cambiar la contraseña.';
-};
+$('login').onsubmit=e=>{e.preventDefault();const n=$('name').value.trim().toLowerCase();if(n)enter(n)};
 $('logout').onclick=async()=>{
   await save();
   if(ready&&pending()&&!confirm('Hay cambios sin guardar. ¿Salir igual?'))return;
-  await db.auth.signOut({scope:'local'});
+  enter(null);
 };
-setMode('in');
-// Sin await acá: supabase-js se bloquea si se lo llama dentro de este aviso.
-db.auth.onAuthStateChange((ev,session)=>setTimeout(()=>{
-  if(ev==='PASSWORD_RECOVERY')setMode('new');
-  show(session?.user??null);
-}));
+let last=null;try{last=localStorage.getItem(USER)}catch{}
+enter(last);
 </script>
 </body>
 </html>
