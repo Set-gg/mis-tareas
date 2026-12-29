@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mis tareas</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#f3f5f4; --card:#fff; --ink:#17211d; --soft:#5c6963; --line:#d9dfdc;
+  --accent:#0f6b4f; --on-accent:#fff;
+  --alta:#b3261e; --media:#8a5a00; --baja:#3a6186;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#111614; --card:#1b2220; --ink:#e8eeeb; --soft:#9daaa4; --line:#323c38;
+  --accent:#63c9a3; --on-accent:#0b1a14;
+  --alta:#ff9a91; --media:#efbd62; --baja:#94bfe6;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:680px;margin:0 auto;padding:32px 16px 80px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:20px}
+h1{font-size:1.7rem;margin:0;letter-spacing:-.02em}
+#count{color:var(--soft);font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+form input{flex:1 1 240px;min-width:0}
+form input,form select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px 12px}
+form button{flex:0 0 auto;background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:11px 20px;font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:4px 16px;margin-bottom:8px}
+.link{background:none;border:0;padding:8px 0;color:var(--accent);font-size:.92rem}
+.link:hover{text-decoration:underline}
+.link:disabled{color:var(--soft);opacity:.6;cursor:default;text-decoration:none}
+ol{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:32px 2ch 28px minmax(0,1fr) auto;align-items:center;gap:8px;
+  background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin-bottom:8px}
+li.drag{position:relative;z-index:2;border-color:var(--accent);box-shadow:0 6px 20px #0003}
+.grip{touch-action:none;cursor:grab;background:none;border:0;color:var(--soft);height:40px;padding:0;border-radius:6px}
+.grip:active{cursor:grabbing}
+.num{color:var(--soft);text-align:right;font-variant-numeric:tabular-nums}
+li input[type=checkbox]{width:22px;height:22px;margin:0 3px;accent-color:var(--accent);cursor:pointer}
+.text{padding:8px 4px;overflow-wrap:anywhere;border-radius:4px;cursor:text;white-space:pre-wrap}
+.end{display:flex;align-items:center;gap:2px}
+.end select{appearance:none;border:1px solid currentColor;background:var(--card);border-radius:999px;padding:4px 11px;font-size:.84rem;font-weight:600;cursor:pointer}
+.alta{color:var(--alta)}.media{color:var(--media)}.baja{color:var(--baja)}
+.del{background:none;border:0;color:var(--soft);width:36px;height:40px;font-size:1.25rem;border-radius:6px}
+.del:hover{color:var(--alta)}
+.done li{grid-template-columns:28px minmax(0,1fr) auto}
+.done .text{text-decoration:line-through;color:var(--soft);cursor:default}
+h2{font-size:1rem;margin:28px 0 10px;display:flex;justify-content:space-between;align-items:center}
+.empty{color:var(--soft);padding:28px 0;text-align:center}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 16px;display:flex;gap:14px;max-width:92vw}
+#toast button{background:none;border:0;padding:0;font-weight:700;text-decoration:underline}
+[hidden]{display:none!important}
+footer{margin-top:36px;padding-top:12px;border-top:1px solid var(--line);color:var(--soft);font-size:.88rem}
+footer .link{margin-right:16px}
+@media (max-width:480px){li{gap:4px;padding:6px 4px}.end select{padding:4px 8px}.del{width:30px}}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Mis tareas</h1><span id="count" aria-live="polite"></span></header>
+
+  <form id="form">
+    <input id="new" aria-label="Nueva tarea" placeholder="¿Qué tenés que hacer?" autocomplete="off" maxlength="500" required>
+    <select id="prio" aria-label="Prioridad">
+      <option value="alta">Alta</option><option value="media" selected>Media</option><option value="baja">Baja</option>
+    </select>
+    <button>Agregar</button>
+  </form>
+
+  <div class="bar"><button class="link" id="sort">Ordenar por prioridad</button></div>
+  <ol id="todo"></ol>
+  <p class="empty" id="empty" hidden>No hay tareas pendientes.</p>
+
+  <section id="doneBox" hidden>
+    <h2><span>Hechas</span><button class="link" id="clear">Borrar hechas</button></h2>
+    <ol id="done" class="done"></ol>
+  </section>
+
+  <footer>
+    <p>Las tareas se guardan solo en este navegador. Para pasarlas a otro, exportalas e importalas allá.</p>
+    <button class="link" id="export">Exportar</button><button class="link" id="import">Importar</button>
+    <input type="file" id="file" accept="application/json,.json" hidden>
+  </footer>
+</main>
+<div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>
+
+<script>
+const KEY='mis-tareas-v1', RANK={alta:0,media:1,baja:2}, $=id=>document.getElementById(id);
+const clean=a=>Array.isArray(a)?a.filter(t=>t&&typeof t.text==='string'&&t.text.trim()).map(t=>({
+  id:newId(),text:t.text.slice(0,500),prio:Object.hasOwn(RANK,t.prio)?t.prio:'media',done:!!t.done})):[];
+function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2)}
+function load(){try{return clean(JSON.parse(localStorage.getItem(KEY)))}catch{return[]}}
+let tasks=load(), timer, dragging=false;
+
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(tasks))}
+  catch{toast('No se pudo guardar en este navegador')}
+}
+function commit(){save();render()}
+function toast(msg,undo){
+  const t=$('toast'),b=t.querySelector('button');
+  t.querySelector('span').textContent=msg;b.hidden=!undo;
+  b.onclick=()=>{undo();t.hidden=true};
+  t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,6000);
+}
+function withUndo(msg,fn){
+  const before=tasks.map(t=>({...t}));fn();commit();
+  toast(msg,()=>{tasks=before;commit()});
+}
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+
+function row(t,i){
+  const li=el('li');li.dataset.id=t.id;
+  const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Hecha: '+t.text});
+  check.onchange=()=>{t.done=check.checked;tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
+  const text=el('div',{className:'text',textContent:t.text});
+  const del=el('button',{className:'del',textContent:'×',ariaLabel:'Borrar: '+t.text});
+  del.onclick=()=>withUndo('Tarea borrada',()=>tasks=tasks.filter(x=>x!==t));
+  if(t.done){li.append(check,text,del);return li}
+
+  const grip=el('button',{className:'grip',textContent:'⠿',title:'Arrastrá, o usá las flechas ↑ ↓',ariaLabel:'Mover: '+t.text+'. Flechas arriba y abajo'});
+  grip.onpointerdown=e=>startDrag(e,li,grip);
+  grip.onkeydown=e=>{
+    const d={ArrowUp:-1,ArrowDown:1}[e.key];if(!d)return;
+    e.preventDefault();
+    const open=tasks.filter(x=>!x.done),j=open.indexOf(t)+d;
+    if(j<0||j>=open.length)return;
+    open.splice(j-d,1);open.splice(j,0,t);
+    tasks=[...open,...tasks.filter(x=>x.done)];commit();
+    document.querySelector(`[data-id="${t.id}"] .grip`).focus();
+  };
+  text.tabIndex=0;text.title='Clic para editar';text.setAttribute('role','textbox');
+  text.setAttribute('aria-label','Editar tarea');text.contentEditable='plaintext-only';
+  text.onkeydown=e=>{
+    if(e.key==='Enter'){e.preventDefault();text.blur()}
+    if(e.key==='Escape'){text.textContent=t.text;text.blur()}
+  };
+  text.onblur=()=>{
+    const v=text.textContent.trim().slice(0,500);
+    if(v&&v!==t.text){t.text=v;save()}
+    text.textContent=t.text;
+  };
+  const sel=el('select',{className:t.prio,ariaLabel:'Prioridad de '+t.text});
+  for(const p in RANK)sel.append(el('option',{value:p,textContent:p[0].toUpperCase()+p.slice(1),selected:p===t.prio}));
+  sel.onchange=()=>{t.prio=sel.value;commit()};
+  li.append(grip,el('span',{className:'num',textContent:i+1}),check,text,el('div',{className:'end'},sel,del));
+  return li;
+}
+
+function startDrag(e,li,grip){
+  if(e.button||dragging)return;
+  dragging=true;
+  const list=$('todo');let y=e.clientY+scrollY;
+  grip.setPointerCapture(e.pointerId);li.classList.add('drag');
+  grip.onpointermove=ev=>{
+    if(ev.clientY<60)scrollBy(0,-10);else if(ev.clientY>innerHeight-60)scrollBy(0,10);
+    const now=ev.clientY+scrollY;
+    // Reubica sin sacar li del DOM, para no perder la captura del puntero.
+    const swap=(sib,after)=>{
+      const top=li.offsetTop;
+      after?list.insertBefore(sib,li):li.after(sib);
+      y+=li.offsetTop-top;
+    };
+    let s;
+    while((s=li.nextElementSibling)&&now-y>s.offsetHeight/2)swap(s,true);
+    while((s=li.previousElementSibling)&&now-y<-s.offsetHeight/2)swap(s,false);
+    li.style.transform=`translateY(${now-y}px)`;
+    [...list.children].forEach((x,i)=>x.querySelector('.num').textContent=i+1);
+  };
+  const end=()=>{
+    if(!dragging)return;dragging=false;
+    grip.onpointermove=grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=null;
+    const by=new Map(tasks.map(t=>[t.id,t]));
+    tasks=[...[...list.children].map(x=>by.get(x.dataset.id)),...tasks.filter(t=>t.done)];
+    commit();
+  };
+  grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=end;
+}
+
+function render(){
+  const open=tasks.filter(t=>!t.done),done=tasks.filter(t=>t.done);
+  $('todo').replaceChildren(...open.map(row));
+  $('done').replaceChildren(...done.reverse().map(row));
+  $('empty').hidden=open.length>0;$('doneBox').hidden=!done.length;
+  $('sort').disabled=open.length<2;
+  $('count').textContent=tasks.length?`${done.length} de ${tasks.length} hechas`:'';
+}
+
+$('form').onsubmit=e=>{
+  e.preventDefault();const text=$('new').value.trim();if(!text)return;
+  tasks.push({id:newId(),text,prio:$('prio').value,done:false});
+  $('new').value='';$('new').focus();commit();
+};
+$('sort').onclick=()=>withUndo('Ordenadas por prioridad',()=>tasks.sort((a,b)=>RANK[a.prio]-RANK[b.prio]));
+$('clear').onclick=()=>withUndo('Hechas borradas',()=>tasks=tasks.filter(t=>!t.done));
+$('export').onclick=()=>{
+  const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(tasks,null,2)],{type:'application/json'})),download:'mis-tareas.json'});
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  let list=[];try{list=clean(JSON.parse(await f.text()))}catch{}
+  if(!list.length)return toast('Ese archivo no tiene tareas');
+  withUndo(`${list.length} tareas importadas`,()=>tasks=[...tasks,...list]);
+};
+// Mantiene sincronizadas varias pestañas del mismo navegador.
+addEventListener('storage',e=>{if(e.key===KEY&&!dragging){tasks=load();render()}});
+render();
+</script>
+</body>
+</html>
