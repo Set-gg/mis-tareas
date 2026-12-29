@@ -61,6 +61,11 @@ h2{font-size:1rem;margin:28px 0 10px;display:flex;justify-content:space-between;
 #state.bad{color:var(--alta)}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 16px;display:flex;gap:14px;max-width:92vw}
 #toast button{background:none;border:0;padding:0;font-weight:700;text-decoration:underline}
+#confetti{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:5}
+#cheer{position:fixed;left:50%;top:24%;transform:translateX(-50%);z-index:6;pointer-events:none;width:max-content;max-width:88vw;
+  background:var(--accent);color:var(--on-accent);border-radius:12px;padding:14px 24px;font-size:1.35rem;font-weight:700;text-align:center;
+  letter-spacing:-.01em;opacity:0;transition:opacity .25s}
+#cheer.on{opacity:1}
 [hidden]{display:none!important}
 footer{margin-top:36px;padding-top:12px;border-top:1px solid var(--line);color:var(--soft);font-size:.88rem}
 footer .link{margin-right:16px}
@@ -92,7 +97,7 @@ footer .link{margin-right:16px}
   <p class="empty" id="empty" hidden>No hay tareas pendientes.</p>
 
   <section id="doneBox" hidden>
-    <h2><span>Hechas</span><button class="link" id="clear">Borrar hechas</button></h2>
+    <h2><span>Completadas</span><button class="link" id="clear">Borrar completadas</button></h2>
     <ol id="done" class="done"></ol>
   </section>
 
@@ -102,6 +107,8 @@ footer .link{margin-right:16px}
     <input type="file" id="file" accept="application/json,.json" hidden>
   </footer>
 </main>
+<canvas id="confetti" aria-hidden="true" hidden></canvas>
+<div id="cheer" role="status"></div>
 <div id="toast" role="status" hidden><span></span><button>Deshacer</button></div>
 
 <script>
@@ -197,7 +204,7 @@ function el(tag,props={},...kids){const e=Object.assign(document.createElement(t
 function row(t,i){
   const li=el('li');li.dataset.id=t.id;li.dataset.prio=t.prio;
   const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Hecha: '+t.text});
-  check.onchange=()=>{t.done=check.checked;tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
+  check.onchange=()=>{t.done=check.checked;if(t.done)celebrate(check);tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
   const text=el('div',{className:'text',textContent:t.text});
   const del=el('button',{className:'del',textContent:'×',ariaLabel:'Borrar: '+t.text});
   del.onclick=()=>withUndo('Tarea borrada',()=>tasks=tasks.filter(x=>x!==t));
@@ -230,6 +237,38 @@ function row(t,i){
   sel.onchange=()=>{t.prio=sel.value;tasks=tasks.filter(x=>x!==t);tasks.push(t);commit()};
   li.append(grip,el('span',{className:'num',textContent:i+1}),check,text,el('div',{className:'end'},sel,del));
   return li;
+}
+
+const PHRASES=['¡Una menos!','¡Bien ahí!','¡Vas con todo!','Paso a paso se llega.','¡Así se hace!','Hecho está. ¡Seguí así!',
+  '¡Qué buen ritmo!','Cada avance cuenta.','¡Imparable!','Lo dijiste y lo hiciste.','¡Gran trabajo!','Un paso más cerca.',
+  '¡Eso es constancia!','Tu yo de mañana te lo agradece.','¡Tachada con estilo!','Lo difícil era empezar.','¡Tremendo!','Hoy sumaste.'];
+let phrase=-1,cheerTimer,bits=[],frame=0;
+function celebrate(from){
+  let i;do i=Math.floor(Math.random()*PHRASES.length);while(i===phrase);phrase=i;
+  $('cheer').textContent=PHRASES[i];$('cheer').classList.add('on');
+  clearTimeout(cheerTimer);cheerTimer=setTimeout(()=>$('cheer').classList.remove('on'),2600);
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  const b=from.getBoundingClientRect(),c=$('confetti'),d=devicePixelRatio||1;
+  c.hidden=false;c.width=innerWidth*d;c.height=innerHeight*d;c.getContext('2d').scale(d,d);
+  const colors=['#e4572e','#f3a712','#2e9e74','#3a86c8','#d1498b'];
+  const burst=(x,y,n,angle,spread,power)=>{for(let k=0;k<n;k++){
+    const a=angle+(Math.random()-.5)*spread,v=power*(.45+Math.random()*.55);
+    bits.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,w:6+Math.random()*5,h:9+Math.random()*7,r:Math.random()*6.3,
+      vr:(Math.random()-.5)*12,flip:Math.random()*6.3,color:colors[k%colors.length],life:2.6})}};
+  burst(b.left+b.width/2,b.top+b.height/2,50,-Math.PI/2,2.4,700);
+  burst(0,innerHeight,55,-Math.PI/3,.7,Math.max(900,innerHeight*1.5));
+  burst(innerWidth,innerHeight,55,-Math.PI*2/3,.7,Math.max(900,innerHeight*1.5));
+  if(!frame){let prev=performance.now();frame=requestAnimationFrame(function step(now){
+    const dt=Math.max(0,Math.min(.04,(now-prev)/1000)),x=c.getContext('2d');prev=now;
+    x.clearRect(0,0,innerWidth,innerHeight);
+    for(const p of bits){
+      p.life-=dt;p.vy+=1100*dt;p.vx*=1-1.4*dt;p.vy*=1-1.4*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=p.vr*dt;p.flip+=9*dt;
+      x.save();x.globalAlpha=Math.max(0,Math.min(1,p.life*2));x.translate(p.x,p.y);x.rotate(p.r);x.scale(1,Math.cos(p.flip));
+      x.fillStyle=p.color;x.fillRect(-p.w/2,-p.h/2,p.w,p.h);x.restore();
+    }
+    bits=bits.filter(p=>p.life>0&&(p.y<innerHeight+30||p.vy<0));
+    if(bits.length)frame=requestAnimationFrame(step);else{frame=0;c.hidden=true}
+  })}
 }
 
 function startDrag(e,li,grip){
@@ -268,7 +307,7 @@ function render(){
   $('todo').replaceChildren(...open.map(row));
   $('done').replaceChildren(...done.reverse().map(row));
   $('empty').hidden=open.length>0;$('doneBox').hidden=!done.length;
-  $('count').textContent=tasks.length?`${done.length} de ${tasks.length} hechas`:'';
+  $('count').textContent=tasks.length?`${done.length} de ${tasks.length} completadas`:'';
 }
 
 $('form').onsubmit=e=>{
@@ -276,7 +315,7 @@ $('form').onsubmit=e=>{
   tasks.push({id:newId(),text,prio:$('prio').value,done:false});
   $('new').value='';$('new').focus();commit();
 };
-$('clear').onclick=()=>withUndo('Hechas borradas',()=>tasks=tasks.filter(t=>!t.done));
+$('clear').onclick=()=>withUndo('Completadas borradas',()=>tasks=tasks.filter(t=>!t.done));
 $('export').onclick=()=>{
   const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(tasks,null,2)],{type:'application/json'})),download:'mis-tareas.json'});
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
